@@ -5,6 +5,8 @@ from rest_framework import serializers
 
 from .models import Agendamento, Quadra
 
+import re
+from django.contrib.auth import get_user_model
 
 class QuadraSerializer(serializers.ModelSerializer):
     class Meta:
@@ -70,3 +72,32 @@ class AgendamentoSerializer(serializers.ModelSerializer):
             )
 
         return attrs
+
+class RecuperarSenhaSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    nova_senha = serializers.CharField(write_only=True)
+
+    def validate_email(self, value):
+        User = get_user_model()
+        if not User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("Nenhum proprietário encontrado com este e-mail.")
+        return value
+
+    def validate_nova_senha(self, value):
+        criterios_nao_cumpridos = []
+
+        if len(value) < 8:
+            criterios_nao_cumpridos.append("Mínimo de 8 caracteres")
+        if not re.search(r"[A-Z]", value):
+            criterios_nao_cumpridos.append("Pelo menos uma letra maiúscula")
+        if not re.search(r"[a-z]", value):
+            criterios_nao_cumpridos.append("Pelo menos uma letra minúscula")
+        if not re.search(r"\d", value):
+            criterios_nao_cumpridos.append("Pelo menos um número")
+        if not re.search(r"[!@#$%^&*(),.?\":{}|<>_\-+=/\\[\]~`]", value):
+            criterios_nao_cumpridos.append("Pelo menos um caractere especial")
+
+        if criterios_nao_cumpridos:
+            raise serializers.ValidationError(criterios_nao_cumpridos)
+
+        return value

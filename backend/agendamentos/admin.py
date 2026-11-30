@@ -1,5 +1,5 @@
 from django.contrib import admin
-
+from django.utils import timezone
 from .models import Agendamento, Quadra
 
 
@@ -26,6 +26,11 @@ class AgendamentoAdmin(admin.ModelAdmin):
     search_fields = ("nome_cliente", "telefone_cliente")
     readonly_fields = ("criado_em", "cancelado_em")
     ordering = ("-data", "horario_inicio")
+    
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.data < timezone.localdate():
+            return [field.name for field in self.model._meta.fields]
+        return super().get_readonly_fields(request, obj)
     
 admin.site.site_header = "Gestão de Quadras"
 admin.site.site_title = "Gestão de Quadras"

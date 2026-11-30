@@ -5,9 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
-
 from .models import Agendamento, Quadra
-
+from django.contrib.auth import get_user_model
 
 class QuadraAPITestCase(APITestCase):
     def setUp(self):
@@ -148,3 +147,68 @@ class AgendamentoAPITestCase(APITestCase):
             format="json",
         )
         self.assertEqual(nova_reserva.status_code, status.HTTP_201_CREATED)
+        
+class RequisitosFinaisTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="proprietario",
+            email="dono@quadras.com",
+            password="Senha@123",
+        )
+        self.quadra = Quadra.objects.create(
+            nome="Quadra Central",
+            tipo_piso="Saibro",
+            valor_hora=100.00,
+            ativa=True,
+        )
+
+    def test_hu1_rejeita_senha_fraca_e_lista_criterios(self):
+        response = self.client.post(
+            "/api/auth/recuperar-senha/",
+            {"email": "dono@quadras.com", "nova_senha": "abc"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("nova_senha", response.data)
+        self.assertGreaterEqual(len(response.data["nova_senha"]), 3)
+
+    def test_hu1_altera_senha_nega_antiga_e_aceita_nova(self):
+        response = self.client.post(
+            "/api/auth/recuperar-senha/",
+            {"email": "dono@quadras.com", "nova_senha": "Nova@2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        login_antigo = self.client.post(
+            "/api/auth/login/",
+            {"username": "proprietario", "password": "Senha@123"},
+            format="json",
+        )
+        self.assertEqual(login_antigo.status_code, status.HTTP_400_BAD_REQUEST)
+
+        login_novo = self.client.post(
+            "/api/auth/login/",
+            {"username": "proprietario", "password": "Nova@2026"},
+            format="json",
+        )
+        self.assertEqual(login_novo.status_code, status.HTTP_200_OK)
+        self.assertIn("token", login_novo.data)
+
+    def test_hu3_bloqueia_alteracao_de_agendamento_passado(self):
+        ontem = timezone.localdate() - timedelta(days=1)
+        agendamento = Agendamento.objects.create(
+            quadra=self.quadra,
+            nome_cliente="Cliente Passado",
+            telefone_cliente="31988887777",
+            data=ontem,
+            horario_inicio="10:00:00",
+            status="CONFIRMADO",
+        )
+
+        resp_cancelar = self.client.post(f"/api/agendamentos/{agendamento.id}/cancelar/")
+        self.assertEqual(resp_cancelar.status_code, status.HTTP_400_BAD_REQUEST)
+
+        resp_pagar = self.client.post(f"/api/agendamentos/{agendamento.id}/pagar/")
+        self.assertEqual(resp_pagar.status_code, status.HTTP_400_BAD_REQUEST)
