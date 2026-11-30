@@ -1,12 +1,10 @@
 from datetime import timedelta
-
 from django.utils import timezone
 from rest_framework import serializers
-
 from .models import Agendamento, Quadra
-
 import re
 from django.contrib.auth import get_user_model
+
 
 class QuadraSerializer(serializers.ModelSerializer):
     class Meta:
@@ -35,6 +33,11 @@ class AgendamentoSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["status", "criado_em", "expira_em", "cancelado_em"]
 
+    def validate_data(self, value):
+        if value < timezone.localdate():
+            raise serializers.ValidationError("Não é possível fazer um agendamento em uma data passada.")
+        return value
+    
     def validate(self, attrs):
         quadra = attrs["quadra"]
         data = attrs["data"]

@@ -196,6 +196,22 @@ class RequisitosFinaisTests(APITestCase):
         self.assertEqual(login_novo.status_code, status.HTTP_200_OK)
         self.assertIn("token", login_novo.data)
 
+    def test_bloqueia_criacao_de_agendamento_em_data_passada(self):
+        ontem = timezone.localdate() - timedelta(days=1)
+        response = self.client.post(
+            "/api/agendamentos/",
+            {
+                "quadra": self.quadra.id,
+                "nome_cliente": "Cliente Teste",
+                "telefone_cliente": "31999999999",
+                "data": ontem.isoformat(),
+                "horario_inicio": "10:00:00",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("data", response.data)
+    
     def test_hu3_bloqueia_alteracao_de_agendamento_passado(self):
         ontem = timezone.localdate() - timedelta(days=1)
         agendamento = Agendamento.objects.create(
@@ -206,7 +222,7 @@ class RequisitosFinaisTests(APITestCase):
             horario_inicio="10:00:00",
             status="CONFIRMADO",
         )
-
+    
         resp_cancelar = self.client.post(f"/api/agendamentos/{agendamento.id}/cancelar/")
         self.assertEqual(resp_cancelar.status_code, status.HTTP_400_BAD_REQUEST)
 
