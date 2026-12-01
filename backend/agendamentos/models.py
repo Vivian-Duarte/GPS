@@ -9,6 +9,8 @@ class Quadra(models.Model):
     tipo_piso = models.CharField(max_length=50)
     valor_hora = models.DecimalField(max_digits=8, decimal_places=2)
     ativa = models.BooleanField(default=True)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
 
     class Meta:
         ordering = ["nome"]
@@ -57,3 +59,19 @@ class Agendamento(models.Model):
 
     def __str__(self) -> str:
         return f"{self.quadra.nome} - {self.data} {self.horario_inicio} ({self.nome_cliente})"
+
+class ConfiguracaoLocalizacao(models.Model):
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+
+    class Meta:
+        verbose_name = "Configuração de localização"
+        verbose_name_plural = "Configuração de localização"
+
+    def save(self, *args, **kwargs):
+        # Mantém apenas um registro de configuração
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return "Localização do estabelecimento"

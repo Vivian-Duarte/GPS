@@ -1,10 +1,11 @@
-from datetime import timedelta
+import requests
+from datetime import timedelta, datetime
 
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from .models import Agendamento, Quadra
+from .models import Agendamento, Quadra, ConfiguracaoLocalizacao
 from .serializers import AgendamentoSerializer, QuadraSerializer
 from django.contrib.auth import get_user_model
 from rest_framework import status
@@ -12,6 +13,11 @@ from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 from .serializers import RecuperarSenhaSerializer
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+
+from .services.weather_service import consultar_previsao
 
 
 class QuadraViewSet(viewsets.ModelViewSet):
@@ -131,3 +137,84 @@ class RecuperarSenhaView(APIView):
             {"detail": "Senha alterada com sucesso."},
             status=status.HTTP_200_OK,
         )
+
+class PrevisaoTempoView(APIView):
+
+    def get(self, request):
+        data = request.query_params.get("data")
+        horario = request.query_params.get("horario")
+
+        if not data or not horario:
+            return Response(
+                {"erro": "Informe a data e o horário do agendamento."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            data_agendamento = datetime.strptime(
+                data, "%Y-%m-%d"
+            ).date()
+
+            horario_agendamento = datetime.strptime(
+                horario, "%H:%M"
+            ).time()
+
+        except ValueError:
+            return Response(
+                {"erro": "Data ou horário inválido."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        configuracao = ConfiguracaoLocalizacao.objects.first()
+
+        if not configuracao:
+            return Response(
+                {"erro": "Localização do estabelecimento não cadastrada."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        try:
+            previsao = consultar_previsao(
+                configuracao.latitude,
+                configuracao.longitude
+            )
+
+            previsao_horaria = previsao.get("hourly", {})
+            horarios = previsao_horaria.get("time", [])
+
+            horario_consulta = (
+                f"{data_agendamento}T{horario_agendamento.hour:02d}:00"
+            )
+
+            try:
+                indice = horarios.index(horario_consulta)
+            except ValueError:
+                return Response(
+                    {
+                        "erro": (
+                            "Não há previsão disponível para essa data "
+                            "e horário."
+                        )
+                    },
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            return Response({
+                "data": str(data_agendamento),
+                "horario": str(horario_agendamento),
+                "temperatura": previsao_horaria["temperature_2m"][indice],
+                "probabilidade_chuva": previsao_horaria[
+                    "precipitation_probability"
+                ][indice],
+                "precipitacao": previsao_horaria["precipitation"][indice],
+                "codigo_tempo": previsao_horaria["weather_code"][indice],
+                "velocidade_vento": previsao_horaria[
+                    "wind_speed_10m"
+                ][indice],
+            })
+
+        except requests.RequestException:
+            return Response(
+                {"erro": "Não foi possível consultar a previsão do tempo."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
