@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.utils import timezone
-from .models import Agendamento, Quadra
+from .models import Agendamento, Quadra, ConfiguracaoLocalizacao
 
 
 @admin.register(Quadra)
@@ -31,7 +31,11 @@ class AgendamentoAdmin(admin.ModelAdmin):
         if obj and obj.data < timezone.localdate():
             return [field.name for field in self.model._meta.fields]
         return super().get_readonly_fields(request, obj)
-    
+
+@admin.register(ConfiguracaoLocalizacao)
+class ConfiguracaoLocalizacaoAdmin(admin.ModelAdmin):
+    list_display = ("latitude", "longitude")
+   
 admin.site.site_header = "Gestão de Quadras"
 admin.site.site_title = "Gestão de Quadras"
 admin.site.index_title = "Painel Administrativo"
