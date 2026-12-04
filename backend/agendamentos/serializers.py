@@ -1,9 +1,13 @@
-from datetime import timedelta
+
+import re
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import serializers
+
 from .models import Agendamento, Quadra
-import re
-from django.contrib.auth import get_user_model
+
 
 
 class QuadraSerializer(serializers.ModelSerializer):
@@ -13,7 +17,6 @@ class QuadraSerializer(serializers.ModelSerializer):
 
 
 class AgendamentoSerializer(serializers.ModelSerializer):
-    expira_em = serializers.DateTimeField(read_only=True)
     quadra_nome = serializers.CharField(source="quadra.nome", read_only=True)
 
     class Meta:
@@ -28,10 +31,61 @@ class AgendamentoSerializer(serializers.ModelSerializer):
             "horario_inicio",
             "status",
             "criado_em",
-            "expira_em",
             "cancelado_em",
         ]
-        read_only_fields = ["status", "criado_em", "expira_em", "cancelado_em"]
+        read_only_fields = ["status", "criado_em", "cancelado_em"]
+
+
+
+    def create(self, validated_data):
+        validated_data["status"] = Agendamento.Status.CONFIRMADO
+
+        status_ativos = (
+            Agendamento.Status.PENDENTE,
+            Agendamento.Status.CONFIRMADO,
+        )
+
+        for slot in (1, 2):
+            try:
+                with transaction.atomic():
+                    dados_agendamento = {
+                        **validated_data,
+                        "slot_diario": slot,
+                    }
+
+                    return Agendamento.objects.create(**dados_agendamento)
+
+            except IntegrityError:
+                conflito_horario = Agendamento.objects.filter(
+                    quadra=validated_data["quadra"],
+                    data=validated_data["data"],
+                    horario_inicio=validated_data["horario_inicio"],
+                    status__in=status_ativos,
+                ).exists()
+
+                if conflito_horario:
+                    raise serializers.ValidationError(
+                        "Este horário já está reservado para esta quadra."
+                    )
+
+                slot_ocupado = Agendamento.objects.filter(
+                    telefone_cliente=validated_data["telefone_cliente"],
+                    data=validated_data["data"],
+                    slot_diario=slot,
+                    status__in=status_ativos,
+                ).exists()
+
+                if slot_ocupado:
+                    continue
+
+                raise
+
+        raise serializers.ValidationError(
+            "Limite atingido: cada cliente pode agendar no máximo "
+            "2 horários por dia."
+        )
+
+
 
     def validate_data(self, value):
         if value < timezone.localdate():
@@ -42,16 +96,17 @@ class AgendamentoSerializer(serializers.ModelSerializer):
         quadra = attrs["quadra"]
         data = attrs["data"]
         horario_inicio = attrs["horario_inicio"]
-        telefone = attrs["telefone_cliente"]
+        telefone = re.sub(r"\D", "", attrs["telefone_cliente"])
+
+        if len(telefone) not in (10, 11):
+            raise serializers.ValidationError({
+                "telefone_cliente": "Informe um telefone válido com DDD."
+            })
+
+        attrs["telefone_cliente"] = telefone
 
         if not quadra.ativa:
             raise serializers.ValidationError("Esta quadra não está ativa para agendamentos.")
-
-        limite_expiracao = timezone.now() - timedelta(minutes=10)
-        Agendamento.objects.filter(
-            status=Agendamento.Status.PENDENTE,
-            criado_em__lt=limite_expiracao,
-        ).update(status=Agendamento.Status.EXPIRADO)
 
         status_ativos = [Agendamento.Status.PENDENTE, Agendamento.Status.CONFIRMADO]
 
