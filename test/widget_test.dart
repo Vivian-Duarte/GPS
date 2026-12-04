@@ -1,30 +1,76 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:gps/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  late MockClient client;
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  setUp(() {
+    client = MockClient((request) async {
+      // Simula a consulta de quadras.
+      if (request.method == 'GET' && request.url.path == '/api/quadras/') {
+        return http.Response(
+          '''
+          [
+            {
+              "id": 1,
+              "nome": "Quadra Central",
+              "tipo_piso": "Saibro",
+              "valor_hora": "120.00",
+              "ativa": true
+            },
+            {
+              "id": 2,
+              "nome": "Quadra 02",
+              "tipo_piso": "Duro",
+              "valor_hora": "90.00",
+              "ativa": true
+            }
+          ]
+          ''',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+      // Simula a consulta de horários ocupados.
+      if (request.method == 'GET' &&
+          request.url.path == '/api/agendamentos/horarios-ocupados/') {
+        return http.Response(
+          '''
+          {
+            "quadra": 1,
+            "data": "2026-12-03",
+            "horarios_ocupados": []
+          }
+          ''',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+      return http.Response(
+        '{"detail": "Endpoint não encontrado"}',
+        404,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+  });
+
+  tearDown(() {
+    client.close();
+  });
+
+  testWidgets('TennisApp inicia e exibe a tela principal', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(TennisApp(httpClient: client));
+
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TennisApp), findsOneWidget);
+    expect(find.byType(TennisLandingPage), findsOneWidget);
   });
 }

@@ -30,7 +30,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   material_ui: ^1.1.0
+  google_fonts: 9.0.0
+  http: ^1.6.0
+  cupertino_ui: ^1.1.7
+
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
@@ -55,6 +61,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/quadra_tenis.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
