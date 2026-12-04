@@ -1,7 +1,4 @@
-from datetime import timedelta
-
 from django.db import models
-from django.utils import timezone
 
 
 class Quadra(models.Model):
@@ -38,7 +35,16 @@ class Agendamento(models.Model):
     status = models.CharField(
         max_length=15,
         choices=Status.choices,
-        default=Status.PENDENTE,
+        default=Status.CONFIRMADO,
+    )
+
+    slot_diario = models.PositiveSmallIntegerField(
+        default=1,
+        choices=[
+            (1, "Primeira reserva"),
+            (2, "Segunda reserva"),
+        ],
+        editable=False,
     )
     criado_em = models.DateTimeField(auto_now_add=True)
     cancelado_em = models.DateTimeField(null=True, blank=True)
@@ -46,16 +52,34 @@ class Agendamento(models.Model):
     class Meta:
         ordering = ["data", "horario_inicio"]
 
-    @property
-    def expira_em(self):
-        return self.criado_em + timedelta(minutes=10)
-
-    @property
-    def esta_expirado(self) -> bool:
-        return (
-            self.status == self.Status.PENDENTE
-            and timezone.now() > self.expira_em
-        )
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(slot_diario__in=[1, 2]),
+                name="ag_slot_1_2_valid",
+            ),
+            models.UniqueConstraint(
+                fields=[
+                    "telefone_cliente",
+                    "data",
+                    "slot_diario",
+                ],
+                condition=models.Q(
+                    status__in=["PENDENTE", "CONFIRMADO"]
+                ),
+                name="ag_cli_dia_slot_act",
+            ),
+            models.UniqueConstraint(
+                fields=[
+                    "quadra",
+                    "data",
+                    "horario_inicio",
+                ],
+                condition=models.Q(
+                    status__in=["PENDENTE", "CONFIRMADO"]
+                ),
+                name="ag_quad_data_hora_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.quadra.nome} - {self.data} {self.horario_inicio} ({self.nome_cliente})"

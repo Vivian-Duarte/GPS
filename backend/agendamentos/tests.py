@@ -1,6 +1,7 @@
 from datetime import date, time, timedelta
 
 from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -71,7 +72,7 @@ class AgendamentoAPITestCase(APITestCase):
     def test_criar_agendamento_sucesso(self):
         response = self.client.post(self.url_list, self._payload(), format="json")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data["status"], Agendamento.Status.PENDENTE)
+        self.assertEqual(response.data["status"], Agendamento.Status.CONFIRMADO)
 
     def test_bloquear_conflito_horario(self):
         self.client.post(self.url_list, self._payload("10:00:00", "31999990001"), format="json")
@@ -82,47 +83,199 @@ class AgendamentoAPITestCase(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+
     def test_limite_dois_agendamentos_por_dia_por_telefone(self):
-        self.client.post(self.url_list, self._payload("08:00:00"), format="json")
-        self.client.post(self.url_list, self._payload("09:00:00"), format="json")
-
-        # Terceiro agendamento no mesmo dia com o mesmo telefone deve falhar
-        response = self.client.post(self.url_list, self._payload("10:00:00"), format="json")
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_pagar_dentro_do_prazo(self):
-        agendamento = Agendamento.objects.create(
-            quadra=self.quadra,
-            nome_cliente="Maria",
-            telefone_cliente="31988887777",
-            data=self.data_reserva,
-            horario_inicio=time(14, 0),
+        primeira = self.client.post(
+            self.url_list,
+            self._payload("08:00:00", "31999990000"),
+            format="json",
         )
-        url_pagar = reverse("agendamento-pagar", args=[agendamento.id])
-        response = self.client.post(url_pagar)
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], Agendamento.Status.CONFIRMADO)
-
-    def test_pagar_apos_10_minutos_expira(self):
-        agendamento = Agendamento.objects.create(
-            quadra=self.quadra,
-            nome_cliente="Carlos",
-            telefone_cliente="31977776666",
-            data=self.data_reserva,
-            horario_inicio=time(15, 0),
+        segunda = self.client.post(
+            self.url_list,
+            self._payload("09:00:00", "(31) 99999-0000"),
+            format="json",
         )
-        # Simula que o agendamento foi criado há 11 minutos
-        Agendamento.objects.filter(pk=agendamento.pk).update(
+
+        terceira = self.client.post(
+            self.url_list,
+            self._payload("10:00:00", "31 99999-0000"),
+            format="json",
+        )
+
+        self.assertEqual(primeira.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(segunda.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(terceira.status_code, status.HTTP_400_BAD_REQUEST)
+
+        reservas = Agendamento.objects.filter(
+            telefone_cliente="31999990000",
+            data=self.data_reserva,
+            status__in=[
+                Agendamento.Status.PENDENTE,
+                Agendamento.Status.CONFIRMADO,
+            ],
+        ).order_by("slot_diario")
+
+        self.assertEqual(reservas.count(), 2)
+
+        self.assertEqual(
+            list(reservas.values_list("slot_diario", flat=True)),
+            [1, 2],
+        )
+
+
+    def test_cancelamento_libera_slot_para_mesmo_cliente(self):
+        telefone = "31999990000"
+
+        primeira = self.client.post(
+            self.url_list,
+            self._payload("08:00:00", telefone),
+            format="json",
+        )
+
+        segunda = self.client.post(
+            self.url_list,
+            self._payload("09:00:00", telefone),
+            format="json",
+        )
+
+        self.assertEqual(primeira.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(segunda.status_code, status.HTTP_201_CREATED)
+
+        url_cancelar = reverse(
+            "agendamento-cancelar",
+            args=[primeira.data["id"]],
+        )
+
+        usuario = User.objects.create_user(
+            username="proprietario_cancelamento",
+            password="Senha@123",
+        )
+        self.client.force_authenticate(user=usuario)
+
+        cancelamento = self.client.post(url_cancelar)
+
+        self.assertEqual(
+            cancelamento.status_code,
+            status.HTTP_200_OK,
+        )
+
+        terceira = self.client.post(
+            self.url_list,
+            self._payload("10:00:00", telefone),
+            format="json",
+        )
+
+        self.assertEqual(
+            terceira.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        reserva_terceira = Agendamento.objects.get(
+            pk=terceira.data["id"]
+        )
+
+        self.assertEqual(reserva_terceira.slot_diario, 1)
+
+        reserva_primeira = Agendamento.objects.get(
+            pk=primeira.data["id"]
+        )
+
+        self.assertEqual(
+            reserva_primeira.status,
+            Agendamento.Status.CANCELADO,
+        )
+
+
+    def test_reserva_pendente_antiga_continua_ocupando_slot(self):
+        telefone = "31999990000"
+
+        reserva_antiga = Agendamento.objects.create(
+            quadra=self.quadra,
+            nome_cliente="João Silva",
+            telefone_cliente=telefone,
+            data=self.data_reserva,
+            horario_inicio=time(8, 0),
+            status=Agendamento.Status.PENDENTE,
+            slot_diario=1,
+        )
+
+        # Simula uma reserva antiga, criada há mais de 10 minutos.
+        Agendamento.objects.filter(
+            pk=reserva_antiga.pk
+        ).update(
             criado_em=timezone.now() - timedelta(minutes=11)
         )
 
-        url_pagar = reverse("agendamento-pagar", args=[agendamento.id])
-        response = self.client.post(url_pagar)
+        nova_reserva = self.client.post(
+            self.url_list,
+            self._payload("09:00:00", telefone),
+            format="json",
+        )
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        agendamento.refresh_from_db()
-        self.assertEqual(agendamento.status, Agendamento.Status.EXPIRADO)
+        self.assertEqual(
+            nova_reserva.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        reserva_antiga.refresh_from_db()
+
+        # A reserva antiga não deve expirar automaticamente.
+        self.assertEqual(
+            reserva_antiga.status,
+            Agendamento.Status.PENDENTE,
+        )
+
+        reserva_nova = Agendamento.objects.get(
+            pk=nova_reserva.data["id"]
+        )
+
+        # O segundo agendamento deve ocupar o segundo slot.
+        self.assertEqual(reserva_nova.slot_diario, 2)
+
+        self.assertEqual(
+            reserva_nova.status,
+            Agendamento.Status.CONFIRMADO,
+        )
+
+
+    def test_banco_impede_reutilizacao_de_slot_ativo(self):
+        telefone = "31999990000"
+
+        Agendamento.objects.create(
+            quadra=self.quadra,
+            nome_cliente="João Silva",
+            telefone_cliente=telefone,
+            data=self.data_reserva,
+            horario_inicio=time(8, 0),
+            status=Agendamento.Status.CONFIRMADO,
+            slot_diario=1,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Agendamento.objects.create(
+                    quadra=self.quadra,
+                    nome_cliente="João Silva",
+                    telefone_cliente=telefone,
+                    data=self.data_reserva,
+                    horario_inicio=time(9, 0),
+                    status=Agendamento.Status.CONFIRMADO,
+                    slot_diario=1,
+                )
+
+    def test_banco_rejeita_slot_diario_invalido(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Agendamento.objects.create(
+                    quadra=self.quadra,
+                    nome_cliente="João Silva",
+                    telefone_cliente="31999990001",
+                    data=self.data_reserva,
+                    horario_inicio=time(8, 0),
+                    status=Agendamento.Status.CONFIRMADO,
+                    slot_diario=3,
+                )
 
     def test_cancelar_agendamento_libera_horario(self):
         agendamento = Agendamento.objects.create(
@@ -133,6 +286,12 @@ class AgendamentoAPITestCase(APITestCase):
             horario_inicio=time(16, 0),
             status=Agendamento.Status.CONFIRMADO,
         )
+        usuario = User.objects.create_user(
+            username="proprietario_cancelamento",
+            password="Senha@123",
+        )
+        self.client.force_authenticate(user=usuario)
+
         url_cancelar = reverse("agendamento-cancelar", args=[agendamento.id])
         response = self.client.post(url_cancelar)
 
@@ -223,8 +382,12 @@ class RequisitosFinaisTests(APITestCase):
             status="CONFIRMADO",
         )
     
-        resp_cancelar = self.client.post(f"/api/agendamentos/{agendamento.id}/cancelar/")
-        self.assertEqual(resp_cancelar.status_code, status.HTTP_400_BAD_REQUEST)
+        self.client.force_authenticate(user=self.user)
 
-        resp_pagar = self.client.post(f"/api/agendamentos/{agendamento.id}/pagar/")
-        self.assertEqual(resp_pagar.status_code, status.HTTP_400_BAD_REQUEST)
+        resp_cancelar = self.client.post(
+            f"/api/agendamentos/{agendamento.id}/cancelar/"
+        )
+        self.assertEqual(
+            resp_cancelar.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )

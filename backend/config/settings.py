@@ -116,12 +116,48 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 # Configura o SQLite como banco de dados padrão do projeto.
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+# Configura o banco de dados conforme o ambiente de execução.
+DB_ENGINE = os.environ.get(
+    "DB_ENGINE",
+    "django.db.backends.sqlite3",
+).strip()
+
+if DB_ENGINE == "django.db.backends.postgresql":
+    DB_NAME = os.environ.get("DB_NAME", "").strip()
+    DB_USER = os.environ.get("DB_USER", "").strip()
+    DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
+    DB_HOST = os.environ.get("DB_HOST", "127.0.0.1").strip()
+    DB_PORT = os.environ.get("DB_PORT", "5432").strip()
+
+    if not all((DB_NAME, DB_USER, DB_PASSWORD)):
+        raise ImproperlyConfigured(
+            "Para utilizar PostgreSQL, defina "
+            "DB_NAME, DB_USER e DB_PASSWORD."
+        )
+
+    DATABASES = {
+        "default": {
+            "ENGINE": DB_ENGINE,
+            "NAME": DB_NAME,
+            "USER": DB_USER,
+            "PASSWORD": DB_PASSWORD,
+            "HOST": DB_HOST,
+            "PORT": DB_PORT,
+        }
     }
-}
+
+elif DB_ENGINE == "django.db.backends.sqlite3":
+    DATABASES = {
+        "default": {
+            "ENGINE": DB_ENGINE,
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+
+else:
+    raise ImproperlyConfigured(
+        f"Banco de dados não suportado: {DB_ENGINE}"
+    )
 
 # Estabelece regras de validação de senhas dos usuários Django,
 # verificando similaridade, tamanho mínimo e senhas comuns ou numéricas.

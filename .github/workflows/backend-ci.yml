@@ -21,6 +21,21 @@ jobs:
     name: backend-checks
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: gps_ci
+          POSTGRES_USER: gps
+          POSTGRES_PASSWORD: gps_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gps -d gps_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     defaults:
       run:
         working-directory: backend
@@ -29,6 +44,12 @@ jobs:
       SECRET_KEY: ci-only-not-for-production-secret-key-gps
       DEBUG: 'False'
       ALLOWED_HOSTS: localhost,127.0.0.1
+      DB_ENGINE: django.db.backends.postgresql
+      DB_NAME: gps_ci
+      DB_USER: gps
+      DB_PASSWORD: gps_ci_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
 
     steps:
       - name: Checkout repository

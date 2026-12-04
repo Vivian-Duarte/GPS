@@ -1,5 +1,5 @@
 import requests
-from datetime import timedelta, datetime
+from datetime import datetime
 
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -54,51 +54,88 @@ class AgendamentoViewSet(viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
     
     def get_permissions(self):
-        if self.action in ["create", "pagar", "cancelar", "list", "retrieve"]:
+        if self.action in ["create", "horarios_ocupados"]:
             return [permissions.AllowAny()]
+
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
-        limite_expiracao = timezone.now() - timedelta(minutes=10)
-        Agendamento.objects.filter(
-            status=Agendamento.Status.PENDENTE,
-            criado_em__lt=limite_expiracao,
-        ).update(status=Agendamento.Status.EXPIRADO)
-
         qs = super().get_queryset()
+
         data = self.request.query_params.get("data")
         data_inicio = self.request.query_params.get("data_inicio")
         data_fim = self.request.query_params.get("data_fim")
 
         if data:
             qs = qs.filter(data=data)
+
         if data_inicio:
             qs = qs.filter(data__gte=data_inicio)
+
         if data_fim:
             qs = qs.filter(data__lte=data_fim)
+
         return qs
 
-    @action(detail=True, methods=["post"])
-    def pagar(self, request, pk=None):
-        agendamento = self.get_object()
+    @action(detail=False, methods=["get"], url_path="horarios-ocupados")
+    def horarios_ocupados(self, request):
+        quadra_id = request.query_params.get("quadra")
+        data = request.query_params.get("data")
 
-        if agendamento.status != Agendamento.Status.PENDENTE:
+        if not quadra_id or not data:
             return Response(
-                {"detail": f"Agendamento não pode ser pago (status atual: {agendamento.status})."},
+                {"detail": "Informe os parâmetros 'quadra' e 'data'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if agendamento.esta_expirado:
-            agendamento.status = Agendamento.Status.EXPIRADO
-            agendamento.save(update_fields=["status"])
+        try:
+            quadra_id = int(quadra_id)
+        except (TypeError, ValueError):
             return Response(
-                {"detail": "Tempo de 10 minutos para pagamento expirado."},
+                {"detail": "O identificador da quadra deve ser um número inteiro."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        agendamento.status = Agendamento.Status.CONFIRMADO
-        agendamento.save(update_fields=["status"])
-        return Response(self.get_serializer(agendamento).data)
+        try:
+            data_consulta = datetime.strptime(data, "%Y-%m-%d").date()
+        except ValueError:
+            return Response(
+                {"detail": "A data deve estar no formato AAAA-MM-DD."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            quadra = Quadra.objects.get(pk=quadra_id, ativa=True)
+        except Quadra.DoesNotExist:
+            return Response(
+                {"detail": "Quadra não encontrada ou inativa."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+
+        horarios_ocupados = (
+            Agendamento.objects.filter(
+                quadra=quadra,
+                data=data_consulta,
+                status__in=[
+                    Agendamento.Status.PENDENTE,
+                    Agendamento.Status.CONFIRMADO,
+                ],
+            )
+            .order_by("horario_inicio")
+            .values_list("horario_inicio", flat=True)
+        )
+
+        return Response(
+            {
+                "quadra": quadra.id,
+                "data": data_consulta.isoformat(),
+                "horarios_ocupados": [
+                    horario.strftime("%H:%M")
+                    for horario in horarios_ocupados
+                ],
+            }
+        )
 
     @action(detail=True, methods=["post"])
     def cancelar(self, request, pk=None):
