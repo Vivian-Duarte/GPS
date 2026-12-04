@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,20 +13,11 @@ void main() {
     test('consulta horários ocupados corretamente', () async {
       final client = MockClient((request) async {
         expect(request.method, 'GET');
-        expect(
-          request.url.path,
-          '/api/agendamentos/horarios-ocupados/',
-        );
+        expect(request.url.path, '/api/agendamentos/horarios-ocupados/');
 
-        expect(
-          request.url.queryParameters['quadra'],
-          '1',
-        );
+        expect(request.url.queryParameters['quadra'], '1');
 
-        expect(
-          request.url.queryParameters['data'],
-          '2026-12-05',
-        );
+        expect(request.url.queryParameters['data'], '2026-12-05');
 
         return http.Response(
           '''
@@ -41,9 +31,7 @@ void main() {
           }
           ''',
           200,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -68,9 +56,7 @@ void main() {
           }
           ''',
           200,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -114,9 +100,7 @@ void main() {
           }
           ''',
           201,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -144,9 +128,7 @@ void main() {
         return http.Response(
           '{"detail": "Horário indisponível"}',
           409,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -164,11 +146,7 @@ void main() {
         ),
         throwsA(
           isA<ApiException>()
-              .having(
-                (error) => error.statusCode,
-                'statusCode',
-                409,
-              )
+              .having((error) => error.statusCode, 'statusCode', 409)
               .having(
                 (error) => error.message,
                 'message',

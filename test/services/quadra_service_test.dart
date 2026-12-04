@@ -1,4 +1,3 @@
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -40,9 +39,7 @@ void main() {
           ]
           ''',
           200,
-          headers: {
-            'content-type': 'application/json; charset=utf-8',
-          },
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       });
 
@@ -80,9 +77,7 @@ void main() {
           ]
           ''',
           200,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -90,9 +85,7 @@ void main() {
 
       final service = QuadraService(client: client);
 
-      final quadras = await service.listarQuadras(
-        apenasAtivas: false,
-      );
+      final quadras = await service.listarQuadras(apenasAtivas: false);
 
       expect(quadras, hasLength(2));
       expect(quadras.any((quadra) => !quadra.ativa), isTrue);
@@ -103,9 +96,7 @@ void main() {
         return http.Response(
           '{"detail": "Erro interno do servidor"}',
           500,
-          headers: {
-            'content-type': 'application/json',
-          },
+          headers: {'content-type': 'application/json'},
         );
       });
 
@@ -117,11 +108,7 @@ void main() {
         service.listarQuadras(),
         throwsA(
           isA<ApiException>()
-              .having(
-                (error) => error.statusCode,
-                'statusCode',
-                500,
-              )
+              .having((error) => error.statusCode, 'statusCode', 500)
               .having(
                 (error) => error.message,
                 'message',
@@ -133,10 +120,7 @@ void main() {
 
     test('rejeita resposta em formato inválido', () async {
       final client = MockClient((request) async {
-        return http.Response(
-          'Resposta inválida',
-          200,
-        );
+        return http.Response('Resposta inválida', 200);
       });
 
       addTearDown(client.close);
