@@ -1,8 +1,19 @@
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+
+import 'widgets/booking_form_dialog.dart';
+
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+
+import 'models/quadra.dart';
+import 'services/agendamento_service.dart';
+import 'services/api_exception.dart';
+import 'services/quadra_service.dart';
 
 const _green = Color(0xFF153F35);
 const _greenDark = Color(0xFF0D2C25);
@@ -16,19 +27,51 @@ void main() {
   runApp(const TennisApp());
 }
 
-class TennisApp extends StatelessWidget {
-  const TennisApp({super.key});
+class TennisApp extends StatefulWidget {
+  const TennisApp({super.key, this.httpClient});
+
+  final http.Client? httpClient;
+
+  @override
+  State<TennisApp> createState() => _TennisAppState();
+}
+
+class _TennisAppState extends State<TennisApp> {
+  late final http.Client _httpClient;
+  late final bool _ownsHttpClient;
+
+  late final QuadraService _quadraService;
+  late final AgendamentoService _agendamentoService;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _ownsHttpClient = widget.httpClient == null;
+
+    _httpClient = widget.httpClient ?? http.Client();
+
+    _quadraService = QuadraService(client: _httpClient);
+
+    _agendamentoService = AgendamentoService(client: _httpClient);
+  }
+
+  @override
+  void dispose() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Placeholder — Quadras de tênis',
+      title: 'Placeholder â€” Quadras de tÃªnis',
       locale: const Locale('pt', 'BR'),
-      supportedLocales: const [
-        Locale('pt', 'BR'),
-        Locale('en'),
-      ],
+      supportedLocales: const [Locale('pt', 'BR'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -43,47 +86,94 @@ class TennisApp extends StatelessWidget {
           displayColor: _ink,
         ),
       ),
-      home: const TennisLandingPage(),
+      home: TennisLandingPage(
+        quadraService: _quadraService,
+        agendamentoService: _agendamentoService,
+      ),
     );
   }
 }
 
-class Court {
-  const Court(this.name, this.type, this.price, this.slots, this.alignment);
+String _formatPrice(double value) {
+  final formatted = value.toStringAsFixed(2).replaceAll('.', ',');
 
-  final String name;
-  final String type;
-  final int price;
-  final List<String> slots;
-  final Alignment alignment;
+  return formatted.endsWith(',00')
+      ? formatted.substring(0, formatted.length - 3)
+      : formatted;
 }
 
-const _courts = [
-  Court(
-    'Quadra Central',
-    'Saibro',
-    120,
-    ['08:00', '09:30', '17:00', '18:30'],
-    Alignment.center,
-  ),
-  Court(
-    'Quadra Jardim',
-    'Saibro',
-    95,
-    ['07:00', '10:00', '16:00', '19:00'],
-    Alignment(0.28, 0),
-  ),
-  Court(
-    'Quadra Coberta',
-    'Piso rápido',
-    140,
-    ['08:30', '11:00', '14:30', '20:00'],
-    Alignment(0.56, 0),
-  ),
-];
+String _formatBookingDate(DateTime date) {
+  const weekdays = [
+    'segunda-feira',
+    'terça-feira',
+    'quarta-feira',
+    'quinta-feira',
+    'sexta-feira',
+    'sábado',
+    'domingo',
+  ];
+
+  const months = [
+    'janeiro',
+    'fevereiro',
+    'março',
+    'abril',
+    'maio',
+    'junho',
+    'julho',
+    'agosto',
+    'setembro',
+    'outubro',
+    'novembro',
+    'dezembro',
+  ];
+
+  final weekday = weekdays[date.weekday - 1];
+  final month = months[date.month - 1];
+
+  return '${date.day} de $month, $weekday · 1 hora';
+}
+
+const _temporarySlots = <String>['08:00', '09:30', '15:00', '17:00', '18:30'];
+
+class Court {
+  const Court({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.price,
+    required this.slots,
+    required this.alignment,
+  });
+
+  final int id;
+  final String name;
+  final String type;
+  final double price;
+  final List<String> slots;
+  final Alignment alignment;
+
+  factory Court.fromQuadra(Quadra quadra, int index) {
+    return Court(
+      id: quadra.id,
+      name: quadra.nome,
+      type: quadra.tipoPiso,
+      price: quadra.valorHora,
+      slots: _temporarySlots,
+      alignment: index == 0 ? Alignment.center : const Alignment(0.28, 0),
+    );
+  }
+}
 
 class TennisLandingPage extends StatefulWidget {
-  const TennisLandingPage({super.key});
+  const TennisLandingPage({
+    super.key,
+    required this.quadraService,
+    required this.agendamentoService,
+  });
+
+  final QuadraService quadraService;
+  final AgendamentoService agendamentoService;
 
   @override
   State<TennisLandingPage> createState() => _TennisLandingPageState();
@@ -94,11 +184,255 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
   final _courtsKey = GlobalKey();
   final _stepsKey = GlobalKey();
   final _clubKey = GlobalKey();
+  late final QuadraService _quadraService;
+  late final AgendamentoService _agendamentoService;
+
+  List<Court> _courts = [];
+
+  bool _isLoadingCourts = true;
+
+  String? _courtsError;
 
   int _selectedCourt = 0;
   String _selectedTime = '17:00';
-  DateTime _date = DateTime(2026, 4, 18);
+  DateTime _date = DateUtils.dateOnly(DateTime.now());
+
   bool _booked = false;
+
+  Set<String> _occupiedTimes = {};
+
+  bool _isLoadingAvailability = false;
+
+  String? _availabilityError;
+
+  int _availabilityRequestId = 0;
+  bool _isSubmittingBooking = false;
+  @override
+  void initState() {
+    super.initState();
+
+    _quadraService = widget.quadraService;
+    _agendamentoService = widget.agendamentoService;
+
+    _loadCourts();
+  }
+
+  Future<void> _loadCourts() async {
+    try {
+      final quadras = await _quadraService.listarQuadras();
+
+      if (!mounted) return;
+
+      final loadedCourts = [
+        for (var i = 0; i < quadras.length; i++)
+          Court.fromQuadra(quadras[i], i),
+      ];
+
+      setState(() {
+        _courts = loadedCourts;
+        _selectedCourt = 0;
+        _selectedTime = '17:00';
+        _occupiedTimes = {};
+        _availabilityError = null;
+        _isLoadingAvailability = false;
+        _booked = false;
+        _isLoadingCourts = false;
+        _courtsError = null;
+      });
+
+      if (loadedCourts.isNotEmpty) {
+        await _loadOccupiedTimes();
+      }
+    } catch (error) {
+      debugPrint('Erro ao carregar quadras: $error');
+
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingCourts = false;
+        _courtsError =
+            'Não foi possível carregar as quadras. '
+            'Verifique se o servidor Django está em execução.';
+      });
+    }
+  }
+
+  Future<void> _loadOccupiedTimes() async {
+    if (_courts.isEmpty ||
+        _selectedCourt < 0 ||
+        _selectedCourt >= _courts.length) {
+      return;
+    }
+
+    final requestId = ++_availabilityRequestId;
+    final court = _courts[_selectedCourt];
+    final selectedDate = _date;
+    final preferredTime = _selectedTime;
+
+    setState(() {
+      _isLoadingAvailability = true;
+      _availabilityError = null;
+      _occupiedTimes = {};
+      _selectedTime = '';
+      _booked = false;
+    });
+
+    try {
+      final occupied = await _agendamentoService.listarHorariosOcupados(
+        quadraId: court.id,
+        data: selectedDate,
+      );
+
+      if (!mounted || requestId != _availabilityRequestId) return;
+
+      final nextSelectedTime =
+          court.slots.contains(preferredTime) &&
+              !occupied.contains(preferredTime)
+          ? preferredTime
+          : court.slots.firstWhere(
+              (time) => !occupied.contains(time),
+              orElse: () => '',
+            );
+
+      setState(() {
+        _occupiedTimes = occupied;
+        _selectedTime = nextSelectedTime;
+        _isLoadingAvailability = false;
+        _availabilityError = null;
+      });
+    } catch (error) {
+      debugPrint('Erro ao consultar horários: $error');
+
+      if (!mounted || requestId != _availabilityRequestId) return;
+
+      setState(() {
+        _occupiedTimes = {};
+        _selectedTime = '';
+        _isLoadingAvailability = false;
+        _availabilityError =
+            'Não foi possível consultar os horários. '
+            'Verifique se o Django está em execução e tente novamente.';
+      });
+    }
+  }
+
+  Future<void> _bookSelectedSlot() async {
+    if (_isSubmittingBooking ||
+        _isLoadingAvailability ||
+        _availabilityError != null ||
+        _selectedTime.isEmpty ||
+        _occupiedTimes.contains(_selectedTime) ||
+        _courts.isEmpty ||
+        _selectedCourt < 0 ||
+        _selectedCourt >= _courts.length) {
+      return;
+    }
+
+    final court = _courts[_selectedCourt];
+    final selectedDate = _date;
+    final selectedTime = _selectedTime;
+
+    final dados = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) {
+        return BookingFormDialog(
+          courtName: court.name,
+          dateLabel: _formatBookingDate(selectedDate),
+          selectedTime: selectedTime,
+        );
+      },
+    );
+
+    if (dados == null || !mounted) return;
+
+    setState(() {
+      _isSubmittingBooking = true;
+    });
+
+    try {
+      final agendamento = await _agendamentoService.criarAgendamento(
+        quadraId: court.id,
+        nomeCliente: dados['nome']!,
+        telefoneCliente: dados['telefone']!,
+        data: selectedDate,
+        horarioInicio: selectedTime,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _occupiedTimes = {..._occupiedTimes, selectedTime};
+        _booked = true;
+      });
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            icon: const Icon(
+              Icons.check_circle_outline,
+              color: _green,
+              size: 48,
+            ),
+            title: const Text('Solicitação registrada!'),
+            content: Text(
+              'Sua solicitação foi enviada com sucesso.\n\n'
+              'Código: ${agendamento.id}\n'
+              'Quadra: ${agendamento.quadraNome}\n'
+              'Data: ${_formatBookingDate(agendamento.data)}\n'
+              'Horário: ${agendamento.horarioInicio.substring(0, 5)}\n'
+              'Status: ${agendamento.status}',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Entendi'),
+              ),
+            ],
+          );
+        },
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      final mensagem = error is ApiException
+          ? error.message
+          : 'Não foi possível conectar ao servidor. '
+                'Verifique se o Django está em execução.';
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            icon: const Icon(Icons.error_outline, color: Colors.red, size: 42),
+            title: const Text('Não foi possível realizar a reserva'),
+            content: Text(mensagem),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Fechar'),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmittingBooking = false;
+        });
+      }
+    }
+  }
+
+  void _retryLoadCourts() {
+    setState(() {
+      _isLoadingCourts = true;
+      _courtsError = null;
+    });
+
+    _loadCourts();
+  }
 
   bool get _isDesktop => MediaQuery.sizeOf(context).width > 980;
   bool get _isMobile => MediaQuery.sizeOf(context).width <= 680;
@@ -114,10 +448,12 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
   }
 
   Future<void> _chooseDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+
     final result = await showDatePicker(
       context: context,
-      initialDate: _date,
-      firstDate: DateTime(2025),
+      initialDate: _date.isBefore(today) ? today : _date,
+      firstDate: today,
       lastDate: DateTime(2030),
       locale: const Locale('pt', 'BR'),
       builder: (context, child) => Theme(
@@ -132,7 +468,21 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
         child: child!,
       ),
     );
-    if (result != null) setState(() => _date = result);
+
+    if (result != null) {
+      setState(() {
+        _date = DateUtils.dateOnly(result);
+        _booked = false;
+      });
+
+      await _loadOccupiedTimes();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   void _openLogin() {
@@ -200,26 +550,44 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
               ),
               Container(
                 key: _courtsKey,
+
                 child: _CourtsSection(
                   mobile: _isMobile,
                   desktop: _isDesktop,
+                  date: _date,
+                  occupiedTimes: _occupiedTimes,
+                  isLoadingAvailability: _isLoadingAvailability,
+                  availabilityError: _availabilityError,
+                  courts: _courts,
+                  isLoading: _isLoadingCourts,
+                  error: _courtsError,
+                  onRetry: _retryLoadCourts,
                   selectedCourt: _selectedCourt,
                   selectedTime: _selectedTime,
                   booked: _booked,
                   onCourt: (index) {
+                    if (index < 0 || index >= _courts.length) return;
+
                     setState(() {
                       _selectedCourt = index;
-                      _selectedTime = _courts[index].slots.first;
                       _booked = false;
                     });
+
+                    _loadOccupiedTimes();
                   },
                   onTime: (time) {
+                    if (_isLoadingAvailability ||
+                        _availabilityError != null ||
+                        _occupiedTimes.contains(time)) {
+                      return;
+                    }
+
                     setState(() {
                       _selectedTime = time;
                       _booked = false;
                     });
                   },
-                  onBook: () => setState(() => _booked = true),
+                  onBook: _bookSelectedSlot,
                 ),
               ),
               Container(
@@ -297,10 +665,7 @@ class _HeroSection extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.bottomCenter,
                       end: Alignment.topCenter,
-                      colors: [
-                        const Color(0x7304140F),
-                        Colors.transparent,
-                      ],
+                      colors: [const Color(0x7304140F), Colors.transparent],
                       stops: const [0, .48],
                     ),
                   ),
@@ -367,7 +732,8 @@ class _Header extends StatelessWidget {
     return Container(
       height: mobile ? 76 : 92,
       padding: EdgeInsets.symmetric(
-          horizontal: mobile ? 20 : MediaQuery.sizeOf(context).width * .06),
+        horizontal: mobile ? 20 : MediaQuery.sizeOf(context).width * .06,
+      ),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0x33FFFFFF))),
       ),
@@ -545,45 +911,47 @@ class _AvailabilityCard extends StatelessWidget {
               ],
             )
           : desktop
-              ? IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          ? IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 12, child: fields[0]),
+                  Expanded(flex: 11, child: fields[1]),
+                  Expanded(flex: 12, child: fields[2]),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 224,
+                    child: _LimeButton(
+                      label: 'Ver disponibilidade',
+                      onPressed: onSearch,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : Column(
+              children: [
+                Row(
                   children: [
-                    Expanded(flex: 12, child: fields[0]),
-                    Expanded(flex: 11, child: fields[1]),
-                    Expanded(flex: 12, child: fields[2]),
-                    const SizedBox(width: 8,),
+                    Expanded(child: fields[0]),
+                    Expanded(child: fields[1]),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(child: fields[2]),
                     SizedBox(
-                      width: 224,
+                      width: MediaQuery.sizeOf(context).width * .42,
+                      height: 76,
                       child: _LimeButton(
                         label: 'Ver disponibilidade',
                         onPressed: onSearch,
                       ),
                     ),
                   ],
-                )
-              )
-              : Column(
-                  children: [
-                    Row(children: [
-                      Expanded(child: fields[0]),
-                      Expanded(child: fields[1])
-                    ]),
-                    Row(
-                      children: [
-                        Expanded(child: fields[2]),
-                        SizedBox(
-                          width: MediaQuery.sizeOf(context).width * .42,
-                          height: 76,
-                          child: _LimeButton(
-                            label: 'Ver disponibilidade',
-                            onPressed: onSearch,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ),
+              ],
+            ),
     );
   }
 }
@@ -655,39 +1023,93 @@ class _CourtsSection extends StatelessWidget {
   const _CourtsSection({
     required this.mobile,
     required this.desktop,
+    required this.date,
+    required this.occupiedTimes,
+    required this.isLoadingAvailability,
+    required this.availabilityError,
     required this.selectedCourt,
     required this.selectedTime,
     required this.booked,
     required this.onCourt,
     required this.onTime,
     required this.onBook,
+    required this.courts,
+    required this.isLoading,
+    required this.error,
+    required this.onRetry,
   });
 
   final bool mobile;
   final bool desktop;
+
+  final DateTime date;
+  final Set<String> occupiedTimes;
+  final bool isLoadingAvailability;
+  final String? availabilityError;
+
   final int selectedCourt;
   final String selectedTime;
   final bool booked;
   final ValueChanged<int> onCourt;
   final ValueChanged<String> onTime;
   final VoidCallback onBook;
+  final List<Court> courts;
+  final bool isLoading;
+  final String? error;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final side = mobile ? 20.0 : width * .06;
-    final visibleCourts =
-        !desktop && !mobile ? _courts.take(2).toList() : _courts;
+    final visibleCourts = !desktop && !mobile
+        ? courts.take(2).toList()
+        : courts;
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 1500),
-      padding:
-          EdgeInsets.fromLTRB(side, mobile ? 94 : 94, side, mobile ? 75 : 110),
+      padding: EdgeInsets.fromLTRB(
+        side,
+        mobile ? 94 : 94,
+        side,
+        mobile ? 75 : 110,
+      ),
       child: Column(
         children: [
           _SectionHeading(mobile: mobile),
+
           const SizedBox(height: 44),
-          if (mobile)
+
+          if (isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: CircularProgressIndicator(color: _green)),
+            )
+          else if (error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Column(
+                children: [
+                  Text(
+                    error!,
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.dmSans(color: _muted),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tentar novamente'),
+                  ),
+                ],
+              ),
+            )
+          else if (courts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Text('Nenhuma quadra ativa foi encontrada.'),
+            )
+          else if (mobile)
             Column(
               children: [
                 for (var i = 0; i < visibleCourts.length; i++) ...[
@@ -716,16 +1138,24 @@ class _CourtsSection extends StatelessWidget {
                 ],
               ],
             ),
-          const SizedBox(height: 40),
-          _BookingPanel(
-            mobile: mobile,
-            desktop: desktop,
-            court: _courts[selectedCourt],
-            selectedTime: selectedTime,
-            booked: booked,
-            onTime: onTime,
-            onBook: onBook,
-          ),
+
+          if (!isLoading && error == null && courts.isNotEmpty) ...[
+            const SizedBox(height: 40),
+
+            _BookingPanel(
+              mobile: mobile,
+              desktop: desktop,
+              court: courts[selectedCourt],
+              date: date,
+              occupiedTimes: occupiedTimes,
+              isLoadingAvailability: isLoadingAvailability,
+              availabilityError: availabilityError,
+              selectedTime: selectedTime,
+              booked: booked,
+              onTime: onTime,
+              onBook: onBook,
+            ),
+          ],
         ],
       ),
     );
@@ -770,7 +1200,10 @@ class _SectionHeading extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [Expanded(child: title), copy],
+      children: [
+        Expanded(child: title),
+        copy,
+      ],
     );
   }
 }
@@ -843,11 +1276,15 @@ class _CourtCardState extends State<_CourtCard> {
                       child: Container(
                         color: const Color(0xEBFFFFFF),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 7),
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
                         child: Text(
                           widget.court.type.toUpperCase(),
                           style: GoogleFonts.dmSans(
-                              fontSize: 10, letterSpacing: 1),
+                            fontSize: 10,
+                            letterSpacing: 1,
+                          ),
                         ),
                       ),
                     ),
@@ -905,7 +1342,7 @@ class _CourtCardState extends State<_CourtCard> {
                           TextSpan(
                             children: [
                               TextSpan(
-                                text: 'R\$ ${widget.court.price}',
+                                text: 'R\$ ${_formatPrice(widget.court.price)}',
                                 style: GoogleFonts.dmSans(
                                   color: _green,
                                   fontSize: 16,
@@ -960,6 +1397,10 @@ class _BookingPanel extends StatelessWidget {
     required this.mobile,
     required this.desktop,
     required this.court,
+    required this.date,
+    required this.occupiedTimes,
+    required this.isLoadingAvailability,
+    required this.availabilityError,
     required this.selectedTime,
     required this.booked,
     required this.onTime,
@@ -969,6 +1410,12 @@ class _BookingPanel extends StatelessWidget {
   final bool mobile;
   final bool desktop;
   final Court court;
+
+  final DateTime date;
+  final Set<String> occupiedTimes;
+  final bool isLoadingAvailability;
+  final String? availabilityError;
+
   final String selectedTime;
   final bool booked;
   final ValueChanged<String> onTime;
@@ -984,14 +1431,23 @@ class _BookingPanel extends StatelessWidget {
         Text(court.name, style: _serif(color: Colors.white, fontSize: 30)),
         const SizedBox(height: 8),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.calendar_today_outlined,
-                size: 17, color: Color(0x9EFFFFFF)),
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 17,
+              color: Color(0x9EFFFFFF),
+            ),
             const SizedBox(width: 8),
-            Text(
-              '18 de abril, sábado · 1 hora',
-              style: GoogleFonts.dmSans(
-                  color: const Color(0x9EFFFFFF), fontSize: 12),
+            Flexible(
+              child: Text(
+                _formatBookingDate(date),
+                softWrap: true,
+                style: GoogleFonts.dmSans(
+                  color: const Color(0x9EFFFFFF),
+                  fontSize: 12,
+                ),
+              ),
             ),
           ],
         ),
@@ -1004,26 +1460,65 @@ class _BookingPanel extends StatelessWidget {
       children: [
         Text(
           'Escolha um horário',
-          style:
-              GoogleFonts.dmSans(color: const Color(0xA6FFFFFF), fontSize: 11),
+          style: GoogleFonts.dmSans(
+            color: const Color(0xA6FFFFFF),
+            fontSize: 11,
+          ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            for (var i = 0; i < court.slots.length; i++) ...[
-              Expanded(
-                child: _TimeButton(
-                  time: court.slots[i],
-                  selected: selectedTime == court.slots[i],
-                  onTap: () => onTime(court.slots[i]),
-                ),
+
+        if (isLoadingAvailability)
+          const SizedBox(
+            height: 42,
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _lime),
               ),
-              if (i != court.slots.length - 1) const SizedBox(width: 8),
+            ),
+          )
+        else if (availabilityError != null)
+          Text(
+            availabilityError!,
+            style: GoogleFonts.dmSans(
+              color: const Color(0xFFFFD6D6),
+              fontSize: 11,
+            ),
+          )
+        else if (court.slots.every((time) => occupiedTimes.contains(time)))
+          Text(
+            'Todos os horários estão ocupados nesta data.',
+            style: GoogleFonts.dmSans(
+              color: const Color(0xA6FFFFFF),
+              fontSize: 11,
+            ),
+          )
+        else
+          Row(
+            children: [
+              for (var i = 0; i < court.slots.length; i++) ...[
+                Expanded(
+                  child: _TimeButton(
+                    time: court.slots[i],
+                    selected: selectedTime == court.slots[i],
+                    occupied: occupiedTimes.contains(court.slots[i]),
+                    onTap: () => onTime(court.slots[i]),
+                  ),
+                ),
+                if (i != court.slots.length - 1) const SizedBox(width: 8),
+              ],
             ],
-          ],
-        ),
+          ),
       ],
     );
+
+    final canContinue =
+        selectedTime.isNotEmpty &&
+        !isLoadingAvailability &&
+        availabilityError == null &&
+        !occupiedTimes.contains(selectedTime) &&
+        !booked;
 
     final total = Row(
       mainAxisAlignment: MainAxisAlignment.end,
@@ -1041,7 +1536,7 @@ class _BookingPanel extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             Text(
-              'R\$ ${court.price}',
+              'R\$ ${_formatPrice(court.price)}',
               style: GoogleFonts.dmSans(
                 color: Colors.white,
                 fontSize: 20,
@@ -1057,7 +1552,7 @@ class _BookingPanel extends StatelessWidget {
             child: _LimeButton(
               label: booked ? 'Horário selecionado' : 'Continuar reserva',
               leading: booked ? Icons.check : null,
-              onPressed: onBook,
+              onPressed: canContinue ? onBook : null,
             ),
           ),
         ),
@@ -1088,30 +1583,31 @@ class _BookingPanel extends StatelessWidget {
               ],
             )
           : desktop
-              ? Row(
+          ? Row(
+              children: [
+                Expanded(flex: 11, child: details),
+                const SizedBox(width: 40),
+                Expanded(flex: 15, child: times),
+                const SizedBox(width: 40),
+                Expanded(flex: 10, child: total),
+              ],
+            )
+          : Column(
+              children: [
+                Row(
                   children: [
-                    Expanded(flex: 11, child: details),
+                    Expanded(child: details),
                     const SizedBox(width: 40),
-                    Expanded(flex: 15, child: times),
-                    const SizedBox(width: 40),
-                    Expanded(flex: 10, child: total),
-                  ],
-                )
-              : Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: details),
-                        const SizedBox(width: 40),
-                        Expanded(flex: 2, child: times),
-                      ],
-                    ),
-                    const SizedBox(height: 28),
-                    Align(
-                        alignment: Alignment.centerRight,
-                        child: SizedBox(width: 340, child: total)),
+                    Expanded(flex: 2, child: times),
                   ],
                 ),
+                const SizedBox(height: 28),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(width: 340, child: total),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -1120,28 +1616,46 @@ class _TimeButton extends StatelessWidget {
   const _TimeButton({
     required this.time,
     required this.selected,
+    required this.occupied,
     required this.onTap,
   });
+
   final String time;
   final bool selected;
+  final bool occupied;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: selected ? _greenDark : Colors.white,
-        backgroundColor: selected ? _lime : Colors.transparent,
-        side: BorderSide(color: selected ? _lime : const Color(0x4DFFFFFF)),
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 11),
-        shape: const RoundedRectangleBorder(),
-        textStyle: GoogleFonts.dmSans(
-          fontSize: 13,
-          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    return Tooltip(
+      message: occupied ? 'Horário já reservado' : 'Selecionar horário',
+      child: OutlinedButton(
+        onPressed: occupied ? null : onTap,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: selected ? _greenDark : Colors.white,
+          disabledForegroundColor: const Color(0x66FFFFFF),
+          backgroundColor: selected
+              ? _lime
+              : occupied
+              ? const Color(0x1AFFFFFF)
+              : Colors.transparent,
+          disabledBackgroundColor: const Color(0x1AFFFFFF),
+          side: BorderSide(
+            color: selected
+                ? _lime
+                : occupied
+                ? const Color(0x33FFFFFF)
+                : const Color(0x4DFFFFFF),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 11),
+          shape: const RoundedRectangleBorder(),
+          textStyle: GoogleFonts.dmSans(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          ),
         ),
+        child: Text(time),
       ),
-      child: Text(time),
     );
   }
 }
@@ -1173,17 +1687,17 @@ class _StepsSection extends StatelessWidget {
       (
         '01',
         'Escolha a quadra',
-        'Compare opções, pisos e horários disponíveis.'
+        'Compare opções, pisos e horários disponíveis.',
       ),
       (
         '02',
         'Defina seu horário',
-        'Selecione o melhor momento para a sua partida.'
+        'Selecione o melhor momento para a sua partida.',
       ),
       (
         '03',
         'Confirme a reserva',
-        'Preencha seus dados e pronto. Sem precisar criar conta.'
+        'Preencha seus dados e pronto. Sem precisar criar conta.',
       ),
     ];
     final steps = mobile
@@ -1207,8 +1721,10 @@ class _StepsSection extends StatelessWidget {
 
     return Container(
       color: const Color(0xFFE8E2D5),
-      padding:
-          EdgeInsets.symmetric(horizontal: side, vertical: mobile ? 75 : 110),
+      padding: EdgeInsets.symmetric(
+        horizontal: side,
+        vertical: mobile ? 75 : 110,
+      ),
       child: mobile
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1242,8 +1758,10 @@ class _Step extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(data.$1,
-              style: _serif(color: const Color(0xFF628071), fontSize: 19)),
+          Text(
+            data.$1,
+            style: _serif(color: const Color(0xFF628071), fontSize: 19),
+          ),
           SizedBox(height: compact ? 20 : 45),
           Text(data.$2, style: _serif(fontSize: 24)),
           const SizedBox(height: 12),
@@ -1259,12 +1777,18 @@ class _Step extends StatelessWidget {
 
 class _Footer extends StatelessWidget {
   const _Footer({required this.mobile, required this.onLogin});
+
   final bool mobile;
   final VoidCallback onLogin;
 
   @override
   Widget build(BuildContext context) {
-    final children = [
+    final screenWidth = MediaQuery.sizeOf(context).width;
+
+    // Utiliza layout vertical em telas menores que 1120 pixels.
+    final compact = mobile || screenWidth <= 1120;
+
+    final children = <Widget>[
       const _Brand(color: Colors.white),
       Text(
         'Mais quadra. Mais jogo. Mais você.',
@@ -1284,21 +1808,25 @@ class _Footer extends StatelessWidget {
         child: const Text('Acesso do proprietário'),
       ),
     ];
+
     return Container(
       width: double.infinity,
       color: _greenDark,
       padding: EdgeInsets.symmetric(
-        horizontal: mobile ? 20 : MediaQuery.sizeOf(context).width * .06,
+        horizontal: mobile ? 20 : screenWidth * .06,
         vertical: mobile ? 45 : 40,
       ),
-      child: mobile
-          ? Column(children: [
-              children[0],
-              const SizedBox(height: 20),
-              children[1],
-              const SizedBox(height: 20),
-              children[2]
-            ])
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                children[0],
+                const SizedBox(height: 20),
+                children[1],
+                const SizedBox(height: 20),
+                children[2],
+              ],
+            )
           : Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: children,
@@ -1325,7 +1853,9 @@ class _LoginModalState extends State<LoginModal> {
       color: const Color(0xFFF8F5ED),
       elevation: 24,
       child: Container(
-        width: 470,
+        width: MediaQuery.sizeOf(context).width < 510
+            ? MediaQuery.sizeOf(context).width - 40
+            : 470,
         padding: EdgeInsets.fromLTRB(
           mobile ? 25 : 50,
           mobile ? 42 : 50,
@@ -1387,8 +1917,10 @@ class _LoginModalState extends State<LoginModal> {
                           const SizedBox(width: 7),
                           Text(
                             'Lembrar de mim',
-                            style:
-                                GoogleFonts.dmSans(color: _muted, fontSize: 11),
+                            style: GoogleFonts.dmSans(
+                              color: _muted,
+                              fontSize: 11,
+                            ),
                           ),
                         ],
                       ),
@@ -1494,7 +2026,9 @@ class _LoginField extends StatelessWidget {
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: GoogleFonts.dmSans(
-                  color: const Color(0xFF8C938E), fontSize: 13),
+                color: const Color(0xFF8C938E),
+                fontSize: 13,
+              ),
               contentPadding: const EdgeInsets.symmetric(horizontal: 14),
               filled: true,
               fillColor: Colors.white,
@@ -1545,7 +2079,7 @@ class _LimeButton extends StatelessWidget {
   });
 
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final bool rounded;
   final IconData? leading;
 
@@ -1558,8 +2092,10 @@ class _LimeButton extends StatelessWidget {
         foregroundColor: _greenDark,
         padding: const EdgeInsets.symmetric(horizontal: 23, vertical: 16),
         shape: rounded ? const StadiumBorder() : const RoundedRectangleBorder(),
-        textStyle:
-            GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600),
+        textStyle: GoogleFonts.dmSans(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
       ),
       child: Row(
         mainAxisSize: rounded ? MainAxisSize.min : MainAxisSize.max,
@@ -1569,8 +2105,23 @@ class _LimeButton extends StatelessWidget {
             Icon(leading, size: 18),
             const SizedBox(width: 10),
           ],
-          Flexible(
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (rounded)
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            )
+          else
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+            ),
           if (leading == null) ...[
             const SizedBox(width: 16),
             const Icon(Icons.arrow_forward, size: 18),
@@ -1615,10 +2166,7 @@ class BallLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     return Transform.rotate(
       angle: -.31,
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _BallPainter(color),
-      ),
+      child: CustomPaint(size: Size.square(size), painter: _BallPainter(color)),
     );
   }
 }
