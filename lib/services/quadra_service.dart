@@ -5,7 +5,9 @@ import '../models/quadra.dart';
 import 'api_exception.dart';
 
 class QuadraService {
-  QuadraService({http.Client? client}) : _client = client;
+  QuadraService({http.Client? client}) : this._internal(client);
+
+  QuadraService._internal(this._client);
 
   final http.Client? _client;
 

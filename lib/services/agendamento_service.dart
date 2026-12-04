@@ -7,7 +7,9 @@ import '../models/agendamento.dart';
 import 'api_exception.dart';
 
 class AgendamentoService {
-  AgendamentoService({http.Client? client}) : _client = client;
+  AgendamentoService({http.Client? client}) : this._internal(client);
+
+  AgendamentoService._internal(this._client);
 
   final http.Client? _client;
 
