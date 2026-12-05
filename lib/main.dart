@@ -69,7 +69,7 @@ class _TennisAppState extends State<TennisApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Placeholder â€” Quadras de tÃªnis',
+      title: 'Placeholder — Quadras de tênis',
       locale: const Locale('pt', 'BR'),
       supportedLocales: const [Locale('pt', 'BR'), Locale('en')],
       localizationsDelegates: const [
@@ -132,6 +132,17 @@ String _formatBookingDate(DateTime date) {
   final month = months[date.month - 1];
 
   return '${date.day} de $month, $weekday · 1 hora';
+}
+
+String _formatBookingEndTime(String time) {
+  final hour = int.parse(time.substring(0, 2));
+  final endHour = ((hour + 1) % 24).toString().padLeft(2, '0');
+
+  return '$endHour:${time.substring(3, 5)}';
+}
+
+String _formatBookingInterval(String time) {
+  return '${time.substring(0, 5)} - ${_formatBookingEndTime(time)}';
 }
 
 const _temporarySlots = <String>['08:00', '09:30', '15:00', '17:00', '18:30'];
@@ -338,7 +349,7 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
         return BookingFormDialog(
           courtName: court.name,
           dateLabel: _formatBookingDate(selectedDate),
-          selectedTime: selectedTime,
+          selectedTime: _formatBookingInterval(selectedTime),
         );
       },
     );
@@ -374,13 +385,20 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
               color: _green,
               size: 48,
             ),
-            title: const Text('Solicitação registrada!'),
+            title: Text(
+              agendamento.status == 'CONFIRMADO'
+                  ? 'Reserva confirmada!'
+                  : 'Solicitação registrada!',
+            ),
             content: Text(
-              'Sua solicitação foi enviada com sucesso.\n\n'
+              'Sua solicitação foi registrada com sucesso.\n\n'
               'Código: ${agendamento.id}\n'
+              'Cliente: ${agendamento.nomeCliente}\n'
+              'Telefone: ${agendamento.telefoneCliente}\n'
               'Quadra: ${agendamento.quadraNome}\n'
               'Data: ${_formatBookingDate(agendamento.data)}\n'
-              'Horário: ${agendamento.horarioInicio.substring(0, 5)}\n'
+              'Horário: ${_formatBookingInterval(agendamento.horarioInicio)}\n'
+              'Duração: 60 minutos\n'
               'Status: ${agendamento.status}',
             ),
             actions: [
@@ -418,6 +436,10 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
       );
     } finally {
       if (mounted) {
+        await _loadOccupiedTimes();
+      }
+
+      if (mounted) {
         setState(() {
           _isSubmittingBooking = false;
         });
@@ -448,6 +470,8 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
   }
 
   Future<void> _chooseDate() async {
+    if (_isSubmittingBooking) return;
+
     final today = DateUtils.dateOnly(DateTime.now());
 
     final result = await showDatePicker(
@@ -566,7 +590,11 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
                   selectedTime: _selectedTime,
                   booked: _booked,
                   onCourt: (index) {
-                    if (index < 0 || index >= _courts.length) return;
+                    if (_isSubmittingBooking ||
+                        index < 0 ||
+                        index >= _courts.length) {
+                      return;
+                    }
 
                     setState(() {
                       _selectedCourt = index;
@@ -576,7 +604,8 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
                     _loadOccupiedTimes();
                   },
                   onTime: (time) {
-                    if (_isLoadingAvailability ||
+                    if (_isSubmittingBooking ||
+                        _isLoadingAvailability ||
                         _availabilityError != null ||
                         _occupiedTimes.contains(time)) {
                       return;
@@ -1654,7 +1683,17 @@ class _TimeButton extends StatelessWidget {
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
-        child: Text(time),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(time),
+            const SizedBox(height: 3),
+            Text(
+              'até ${_formatBookingEndTime(time)}',
+              style: const TextStyle(fontSize: 10),
+            ),
+          ],
+        ),
       ),
     );
   }
