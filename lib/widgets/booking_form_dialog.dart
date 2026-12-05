@@ -33,8 +33,8 @@ class _BookingFormDialogState extends State<BookingFormDialog> {
     if (!_formKey.currentState!.validate()) return;
 
     Navigator.of(context).pop({
-      'nome': _nomeController.text.trim(),
-      'telefone': _telefoneController.text.trim(),
+      'nome': _nomeController.text.trim().replaceAll(RegExp(r'\s+'), ' '),
+      'telefone': _telefoneController.text.replaceAll(RegExp(r'\D'), ''),
     });
   }
 
@@ -70,8 +70,20 @@ class _BookingFormDialogState extends State<BookingFormDialog> {
                     border: OutlineInputBorder(),
                   ),
                   validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Informe seu nome.';
+                    final nome = (value ?? '').trim();
+
+                    if (nome.isEmpty) {
+                      return 'Informe seu nome completo.';
+                    }
+
+                    final partes = nome.split(RegExp(r'\s+'));
+
+                    if (partes.length < 2) {
+                      return 'Informe seu nome e sobrenome.';
+                    }
+
+                    if (RegExp(r'\d').hasMatch(nome)) {
+                      return 'O nome não deve conter números.';
                     }
 
                     return null;
