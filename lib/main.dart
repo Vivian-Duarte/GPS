@@ -11,8 +11,10 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'models/quadra.dart';
+import 'screens/owner_dashboard.dart';
 import 'services/agendamento_service.dart';
 import 'services/api_exception.dart';
+import 'services/auth_service.dart';
 import 'services/quadra_service.dart';
 
 const _green = Color(0xFF153F35);
@@ -42,6 +44,9 @@ class _TennisAppState extends State<TennisApp> {
 
   late final QuadraService _quadraService;
   late final AgendamentoService _agendamentoService;
+  late final AuthService _authService;
+
+  String? _ownerToken;
 
   @override
   void initState() {
@@ -54,6 +59,8 @@ class _TennisAppState extends State<TennisApp> {
     _quadraService = QuadraService(client: _httpClient);
 
     _agendamentoService = AgendamentoService(client: _httpClient);
+
+    _authService = AuthService(_httpClient);
   }
 
   @override
@@ -86,10 +93,25 @@ class _TennisAppState extends State<TennisApp> {
           displayColor: _ink,
         ),
       ),
-      home: TennisLandingPage(
-        quadraService: _quadraService,
-        agendamentoService: _agendamentoService,
-      ),
+      home: _ownerToken == null
+          ? TennisLandingPage(
+              quadraService: _quadraService,
+              agendamentoService: _agendamentoService,
+              authService: _authService,
+              onAuthenticated: (token) {
+                setState(() {
+                  _ownerToken = token;
+                });
+              },
+            )
+          : OwnerDashboard(
+              token: _ownerToken!,
+              onLogout: () {
+                setState(() {
+                  _ownerToken = null;
+                });
+              },
+            ),
     );
   }
 }
@@ -181,10 +203,14 @@ class TennisLandingPage extends StatefulWidget {
     super.key,
     required this.quadraService,
     required this.agendamentoService,
+    required this.authService,
+    required this.onAuthenticated,
   });
 
   final QuadraService quadraService;
   final AgendamentoService agendamentoService;
+  final AuthService authService;
+  final ValueChanged<String> onAuthenticated;
 
   @override
   State<TennisLandingPage> createState() => _TennisLandingPageState();
@@ -509,10 +535,10 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
     super.dispose();
   }
 
-  void _openLogin() {
-    showGeneralDialog<void>(
+  Future<void> _openLogin() async {
+    final token = await showGeneralDialog<String>(
       context: context,
-      barrierDismissible: true,
+      barrierDismissible: false,
       barrierLabel: 'Fechar',
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 250),
@@ -525,7 +551,10 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
               child: Center(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
-                  child: LoginModal(onClose: () => Navigator.pop(context)),
+                  child: LoginModal(
+                    authService: widget.authService,
+                    onClose: () => Navigator.pop(context),
+                  ),
                 ),
               ),
             ),
@@ -552,6 +581,10 @@ class _TennisLandingPageState extends State<TennisLandingPage> {
         );
       },
     );
+
+    if (!mounted || token == null) return;
+
+    widget.onAuthenticated(token);
   }
 
   @override
@@ -1875,7 +1908,13 @@ class _Footer extends StatelessWidget {
 }
 
 class LoginModal extends StatefulWidget {
-  const LoginModal({required this.onClose, super.key});
+  const LoginModal({
+    required this.authService,
+    required this.onClose,
+    super.key,
+  });
+
+  final AuthService authService;
   final VoidCallback onClose;
 
   @override
@@ -1883,11 +1922,133 @@ class LoginModal extends StatefulWidget {
 }
 
 class _LoginModalState extends State<LoginModal> {
-  bool remember = false;
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  bool _isSubmitting = false;
+  bool _obscurePassword = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+
+    final username = _usernameController.text.trim();
+    final password = _passwordController.text;
+
+    if (username.isEmpty || password.isEmpty) {
+      setState(() {
+        _error = 'Preencha o usuário e a senha.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _error = null;
+    });
+
+    try {
+      final token = await widget.authService.login(
+        username: username,
+        password: password,
+      );
+
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+
+      Navigator.of(context).pop(token);
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = error is ApiException
+            ? error.message
+            : 'Não foi possível conectar ao servidor. '
+                  'Tente novamente.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  Widget _buildField({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    bool password = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: controller,
+          enabled: !_isSubmitting,
+          obscureText: password && _obscurePassword,
+          textInputAction: password
+              ? TextInputAction.done
+              : TextInputAction.next,
+          onSubmitted: password ? (_) => _submit() : null,
+          style: GoogleFonts.dmSans(fontSize: 13),
+          decoration: InputDecoration(
+            hintText: hint,
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 16,
+            ),
+            enabledBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: Color(0xFFD3D5CC)),
+              borderRadius: BorderRadius.zero,
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: _green),
+              borderRadius: BorderRadius.zero,
+            ),
+            suffixIcon: password
+                ? IconButton(
+                    tooltip: _obscurePassword
+                        ? 'Mostrar senha'
+                        : 'Ocultar senha',
+                    onPressed: () {
+                      setState(() {
+                        _obscurePassword = !_obscurePassword;
+                      });
+                    },
+                    icon: Icon(
+                      _obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  )
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final mobile = MediaQuery.sizeOf(context).width <= 680;
+
     return Material(
       color: const Color(0xFFF8F5ED),
       elevation: 24,
@@ -1924,93 +2085,76 @@ class _LoginModalState extends State<LoginModal> {
                   style: GoogleFonts.dmSans(color: _muted, fontSize: 13),
                 ),
                 const SizedBox(height: 30),
-                const _LoginField(
-                  label: 'E-mail',
-                  hint: 'proprietario@clube.com',
-                  type: TextInputType.emailAddress,
+                _buildField(
+                  label: 'Nome de usuário',
+                  hint: 'proprietario',
+                  controller: _usernameController,
                 ),
                 const SizedBox(height: 16),
-                const _LoginField(
+                _buildField(
                   label: 'Senha',
                   hint: 'Sua senha',
-                  obscure: true,
+                  controller: _passwordController,
+                  password: true,
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    InkWell(
-                      onTap: () => setState(() => remember = !remember),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: Checkbox(
-                              value: remember,
-                              activeColor: _green,
-                              onChanged: (value) =>
-                                  setState(() => remember = value ?? false),
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            'Lembrar de mim',
-                            style: GoogleFonts.dmSans(
-                              color: _muted,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () {},
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        foregroundColor: _green,
-                        textStyle: GoogleFonts.dmSans(
-                          fontSize: 11,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                      child: const Text('Esqueci minha senha'),
-                    ),
-                  ],
+                const Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: null,
+                    child: Text('Esqueci minha senha'),
+                  ),
                 ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    color: const Color(0xFFFCE8E6),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 SizedBox(
                   width: double.infinity,
                   height: 52,
                   child: FilledButton(
-                    onPressed: () {},
+                    onPressed: _isSubmitting ? null : _submit,
                     style: FilledButton.styleFrom(
                       backgroundColor: _green,
                       foregroundColor: Colors.white,
                       shape: const RoundedRectangleBorder(),
-                      textStyle: GoogleFonts.dmSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
                     ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('Entrar na plataforma'),
-                        SizedBox(width: 12),
-                        Icon(Icons.arrow_forward, size: 18),
-                      ],
-                    ),
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text('Entrar na plataforma'),
+                              SizedBox(width: 12),
+                              Icon(Icons.arrow_forward, size: 18),
+                            ],
+                          ),
                   ),
                 ),
                 const SizedBox(height: 18),
                 Center(
                   child: Text(
-                    'Esta é uma demonstração visual. O acesso ainda não está conectado.',
+                    'Acesso exclusivo do proprietário.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.dmSans(
                       color: const Color(0xFF8C938E),
-                      fontSize: 9,
+                      fontSize: 10,
                     ),
                   ),
                 ),
@@ -2020,7 +2164,7 @@ class _LoginModalState extends State<LoginModal> {
               top: 8,
               right: 8,
               child: IconButton(
-                onPressed: widget.onClose,
+                onPressed: _isSubmitting ? null : widget.onClose,
                 color: const Color(0xFF6F7772),
                 icon: const Icon(Icons.close),
                 tooltip: 'Fechar',
@@ -2029,60 +2173,6 @@ class _LoginModalState extends State<LoginModal> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _LoginField extends StatelessWidget {
-  const _LoginField({
-    required this.label,
-    required this.hint,
-    this.type,
-    this.obscure = false,
-  });
-
-  final String label;
-  final String hint;
-  final TextInputType? type;
-  final bool obscure;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 50,
-          child: TextField(
-            keyboardType: type,
-            obscureText: obscure,
-            style: GoogleFonts.dmSans(fontSize: 13),
-            decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: GoogleFonts.dmSans(
-                color: const Color(0xFF8C938E),
-                fontSize: 13,
-              ),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-              filled: true,
-              fillColor: Colors.white,
-              enabledBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: Color(0xFFD3D5CC)),
-                borderRadius: BorderRadius.zero,
-              ),
-              focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: _green),
-                borderRadius: BorderRadius.zero,
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
